@@ -863,6 +863,7 @@ providers['openweathermap'] = {
     const fc = await fcRes.json();
 
     const dailyMap = {};
+    const debugEntries = {};
     const tzOffsetSec = fc.city?.timezone || 0; // seconds offset from UTC
     for (const entry of fc.list) {
       // Convert UTC timestamp to local date using the location's timezone offset
@@ -873,11 +874,21 @@ providers['openweathermap'] = {
         String(ld.getUTCDate()).padStart(2, '0');
       if (!dailyMap[date]) {
         dailyMap[date] = { maxTemp: -999, minTemp: 999, precip: 0, probMax: 0, gustMax: 0, codes: [], descs: [] };
+        debugEntries[date] = [];
       }
+      const rain3h = entry.rain?.['3h'] || 0;
+      const snow3h = entry.snow?.['3h'] || 0;
+      debugEntries[date].push({
+        utc: entry.dt_txt,
+        localH: ld.getUTCHours(),
+        rain3h,
+        snow3h,
+        tempMax: entry.main.temp_max,
+      });
       const dm = dailyMap[date];
       dm.maxTemp = Math.max(dm.maxTemp, entry.main.temp_max);
       dm.minTemp = Math.min(dm.minTemp, entry.main.temp_min);
-      dm.precip += (entry.rain?.['3h'] || 0) + (entry.snow?.['3h'] || 0);
+      dm.precip += rain3h + snow3h;
       dm.probMax = Math.max(dm.probMax, Math.round((entry.pop || 0) * 100));
       dm.gustMax = Math.max(dm.gustMax, ((entry.wind?.gust || 0) * 3.6)); // m/s to km/h
       dm.codes.push(entry.weather[0].id);
@@ -888,6 +899,13 @@ providers['openweathermap'] = {
     console.log('[OWM] timezone offset (sec):', tzOffsetSec);
     console.log('[OWM] daily aggregation:', Object.entries(dailyMap).map(([d, dm]) =>
       `${d}: precip=${dm.precip.toFixed(1)}mm, hi=${dm.maxTemp.toFixed(1)}°C`));
+    // Log detailed entries for days with precipitation
+    for (const [d, entries] of Object.entries(debugEntries)) {
+      if (dailyMap[d].precip > 0) {
+        console.log(`[OWM] ${d} entries:`, entries.map(e =>
+          `UTC:${e.utc} local:${e.localH}h rain3h:${e.rain3h} snow3h:${e.snow3h} tMax:${e.tempMax}`));
+      }
+    }
     const forecast = {
       dates,
       icons: dates.map(d => owmIcon(mostFrequent(dailyMap[d].codes))),
