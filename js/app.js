@@ -42,9 +42,9 @@ const PROVIDER_INFO = {
     icon: '⚡',
     needsKey: true,
     keyField: 'weatherapi',
-    note: 'Fast and accurate. Free tier: current + 3-day forecast with precipitation amounts.',
+    note: 'Fast and accurate. Free tier: current + 3-day forecast + 7-day history.',
     tip: 'Recommended — accurate forecasts, fast response, generous free tier.',
-    hasHistory: false,
+    hasHistory: true,
     forecastDays: 3,
   },
   'openweathermap': {
@@ -602,8 +602,6 @@ async function fetchWeather(loc) {
 
   try {
     const data = await providers[state.provider].fetch(loc.lat, loc.lon);
-    console.log(`[${state.provider}] ${loc.name} forecast:`,
-      data.forecast.dates.map((d, i) => `${d}: precip=${data.forecast.precip[i]}mm, hi=${data.forecast.maxTemps[i]}°C`));
     loc.weather = data;
     renderCardContent(loc);
   } catch (err) {
@@ -768,20 +766,57 @@ providers['weatherapi'] = {
     const key = state.apiKeys['weatherapi'];
     if (!key) throw new Error('No API key configured for WeatherAPI.com. Open Settings to add your key.');
 
-    // Fetch WeatherAPI forecast + Open-Meteo history in parallel
+    // Build history date requests for past 7 days
+    const today = new Date();
+    const historyDates = [];
+    for (let i = 7; i >= 1; i--) {
+      const d = new Date(today);
+      d.setDate(d.getDate() - i);
+      historyDates.push(d.toISOString().slice(0, 10));
+    }
+
+    // Fetch forecast + 7 history days in parallel (all from WeatherAPI.com)
     const waUrl = `https://api.weatherapi.com/v1/forecast.json?key=${encodeURIComponent(key)}&q=${lat},${lon}&days=3&aqi=no&alerts=no`;
-    const [waRes, history] = await Promise.all([
-      fetch(waUrl),
-      fetchOpenMeteoHistory(lat, lon, 1),
-    ]);
+    const historyFetches = historyDates.map(dt =>
+      fetch(`https://api.weatherapi.com/v1/history.json?key=${encodeURIComponent(key)}&q=${lat},${lon}&dt=${dt}`)
+    );
+    const [waRes, ...historyResponses] = await Promise.all([fetch(waUrl), ...historyFetches]);
+
     if (waRes.status === 401 || waRes.status === 403) {
       throw new Error('WeatherAPI.com key is invalid or expired. Check your key at weatherapi.com/my.');
     }
     if (!waRes.ok) throw new Error('WeatherAPI error: ' + waRes.status);
     const d = await waRes.json();
 
+    // Parse history responses
+    const pastDates = [];
+    const pastPrecip = [];
+    for (const hRes of historyResponses) {
+      if (!hRes.ok) continue;
+      const hData = await hRes.json();
+      const fd = hData.forecast?.forecastday?.[0];
+      if (fd) {
+        pastDates.push(fd.date);
+        pastPrecip.push(fd.day.totalprecip_mm || 0);
+      }
+    }
+
     const current = d.current;
     const forecastDays = d.forecast.forecastday;
+    const todayFd = forecastDays[0];
+    const todayDate = todayFd?.date || today.toISOString().slice(0, 10);
+
+    // Today's precipitation: actual so far from current API, forecast remaining from hourly
+    const todayActual = current.precip_mm || 0;
+    const todayTotalForecast = todayFd?.day?.totalprecip_mm || 0;
+    const todayForecastRemaining = Math.max(0, todayTotalForecast - todayActual);
+    const todayTotal = todayActual + todayForecastRemaining;
+
+    // Build past7: 7 past days + today
+    const past7 = {
+      dates: [...pastDates, todayDate],
+      precip: [...pastPrecip, todayTotal],
+    };
 
     const forecast = {
       dates: forecastDays.map(fd => fd.date),
@@ -793,10 +828,16 @@ providers['weatherapi'] = {
       precipProb: forecastDays.map(fd => fd.day.daily_chance_of_rain),
       windGusts: forecastDays.map(fd => fd.day.maxwind_kph),
     };
-    // Override today's forecast precip with the combined actual+remaining from Open-Meteo
-    if (history.todayPrecip) {
-      forecast.precip[0] = history.todayPrecip.total;
-    }
+    // Override today's forecast precip with combined actual + remaining
+    forecast.precip[0] = todayTotal;
+
+    // Trail readiness based on past days + today's actual
+    const precipForReadiness = [...pastPrecip, todayActual];
+    const totalPastPrecip = precipForReadiness.reduce((s, v) => s + (v || 0), 0);
+    const daysSinceRain = calcDaysSinceRain(precipForReadiness);
+    const trailReadiness = computeTrailReadiness(totalPastPrecip, daysSinceRain, precipForReadiness);
+
+    const todayPrecip = { actual: todayActual, forecastRemaining: todayForecastRemaining, total: todayTotal };
 
     return {
       current: {
@@ -806,19 +847,19 @@ providers['weatherapi'] = {
         wind_kmh: current.wind_kph,
         wind_dir_deg: current.wind_degree,
       },
-      past7: history.past7,
+      past7,
       forecast,
-      todayPrecip: history.todayPrecip,
-      totalPastPrecip: history.totalPastPrecip,
-      daysSinceRain: history.daysSinceRain,
-      trailReadiness: history.trailReadiness,
+      todayPrecip,
+      totalPastPrecip,
+      daysSinceRain,
+      trailReadiness,
       meta: {
         timezone: d.location.tz_id,
         tzAbbrev: '',
         todayDate: forecastDays[0]?.date || '',
         providerName: 'WeatherAPI.com',
         providerIcon: '⚡',
-        notes: ['Forecast: WeatherAPI.com', 'History & today actual: Open-Meteo'],
+        notes: [],
       },
     };
   },
@@ -863,7 +904,6 @@ providers['openweathermap'] = {
     const fc = await fcRes.json();
 
     const dailyMap = {};
-    const debugEntries = {};
     const tzOffsetSec = fc.city?.timezone || 0; // seconds offset from UTC
     for (const entry of fc.list) {
       // Convert UTC timestamp to local date using the location's timezone offset
@@ -874,17 +914,9 @@ providers['openweathermap'] = {
         String(ld.getUTCDate()).padStart(2, '0');
       if (!dailyMap[date]) {
         dailyMap[date] = { maxTemp: -999, minTemp: 999, precip: 0, probMax: 0, gustMax: 0, codes: [], descs: [] };
-        debugEntries[date] = [];
       }
       const rain3h = entry.rain?.['3h'] || 0;
       const snow3h = entry.snow?.['3h'] || 0;
-      debugEntries[date].push({
-        utc: entry.dt_txt,
-        localH: ld.getUTCHours(),
-        rain3h,
-        snow3h,
-        tempMax: entry.main.temp_max,
-      });
       const dm = dailyMap[date];
       dm.maxTemp = Math.max(dm.maxTemp, entry.main.temp_max);
       dm.minTemp = Math.min(dm.minTemp, entry.main.temp_min);
@@ -896,16 +928,6 @@ providers['openweathermap'] = {
     }
 
     const dates = Object.keys(dailyMap).sort();
-    console.log('[OWM] timezone offset (sec):', tzOffsetSec);
-    console.log('[OWM] daily aggregation:', Object.entries(dailyMap).map(([d, dm]) =>
-      `${d}: precip=${dm.precip.toFixed(1)}mm, hi=${dm.maxTemp.toFixed(1)}°C`));
-    // Log detailed entries for days with precipitation
-    for (const [d, entries] of Object.entries(debugEntries)) {
-      if (dailyMap[d].precip > 0) {
-        console.log(`[OWM] ${d} entries:`, entries.map(e =>
-          `UTC:${e.utc} local:${e.localH}h rain3h:${e.rain3h} snow3h:${e.snow3h} tMax:${e.tempMax}`));
-      }
-    }
     const forecast = {
       dates,
       icons: dates.map(d => owmIcon(mostFrequent(dailyMap[d].codes))),
