@@ -96,7 +96,6 @@ const settingsSave = document.getElementById('settings-save');
 const settingsError = document.getElementById('settings-error');
 const footerProvider = document.getElementById('footer-provider');
 const activeProviderSelect = document.getElementById('active-provider-select');
-const trailForecastSection = document.getElementById('trail-forecast-section');
 
 const keyInputs = {
   weatherapi: document.getElementById('key-weatherapi'),
@@ -1027,7 +1026,6 @@ function renderCardContent(loc) {
     ${renderForecast(w)}
     ${renderCardMeta(w)}
   `;
-  renderTrailForecastTable();
 }
 
 function renderCardError(loc, msg) {
@@ -1115,6 +1113,8 @@ function renderRainSection(w) {
 
 function renderForecast(w) {
   const fc = w.forecast;
+  const trailStatuses = computeForecastTrailStatuses(w);
+
   const rows = fc.dates.map((d, i) => {
     const dt = new Date(d + 'T12:00:00');
     const isToday = i === 0;
@@ -1129,6 +1129,15 @@ function renderForecast(w) {
     const low = toDisplay(fc.minTemps[i]);
     const tempStr = (high !== '--' || low !== '--') ? `${high}° / ${low}°` : '-';
 
+    // Today uses current trail readiness; future days use projected statuses
+    let statusCell;
+    if (isToday) {
+      statusCell = `<span class="trail-fc-badge ${w.trailReadiness.level}">${esc(w.trailReadiness.label)}</span>`;
+    } else {
+      const ts = trailStatuses[i - 1]; // trailStatuses is 0-indexed from tomorrow
+      statusCell = ts ? `<span class="trail-fc-badge ${ts.level}">${esc(ts.label)}</span>` : '—';
+    }
+
     return `
       <tr>
         <td class="forecast-day ${isToday ? 'today' : ''}">${dayLabel} <span class="forecast-date">${dateLabel}</span></td>
@@ -1136,6 +1145,7 @@ function renderForecast(w) {
         <td>${tempStr}</td>
         <td class="precip-col">${precipDisplay}</td>
         <td class="precip-col" style="opacity:0.6">${prob}</td>
+        <td class="status-col">${statusCell}</td>
       </tr>
     `;
   }).join('');
@@ -1146,9 +1156,9 @@ function renderForecast(w) {
       <table class="forecast-table">
         <colgroup>
           <col class="col-day"><col class="col-icon"><col class="col-hilo">
-          <col class="col-rain"><col class="col-prob">
+          <col class="col-rain"><col class="col-prob"><col class="col-status">
         </colgroup>
-        <thead><tr><th>Day</th><th></th><th>Hi/Lo</th><th class="precip-col">Rain</th><th class="precip-col" style="opacity:0.6">Prob</th></tr></thead>
+        <thead><tr><th>Day</th><th></th><th>Hi/Lo</th><th class="precip-col">Rain</th><th class="precip-col" style="opacity:0.6">Prob</th><th class="status-col">Status</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
@@ -1170,71 +1180,6 @@ function rerenderAllCards() {
   });
 }
 
-function renderTrailForecastTable() {
-  const locsWithWeather = state.locations.filter(l => l.weather && l.weather.past7 && l.weather.forecast);
-  if (locsWithWeather.length === 0) {
-    trailForecastSection.classList.add('hidden');
-    trailForecastSection.innerHTML = '';
-    return;
-  }
-
-  // Compute forecast trail statuses for each location
-  const forecastData = locsWithWeather.map(loc => ({
-    name: loc.name,
-    statuses: computeForecastTrailStatuses(loc.weather),
-  }));
-
-  // Collect all unique forecast dates across locations
-  const allDates = [];
-  const dateSet = new Set();
-  for (const fd of forecastData) {
-    for (const s of fd.statuses) {
-      if (!dateSet.has(s.date)) { dateSet.add(s.date); allDates.push(s.date); }
-    }
-  }
-  allDates.sort();
-
-  if (allDates.length === 0) {
-    trailForecastSection.classList.add('hidden');
-    return;
-  }
-
-  // Build lookup: location index -> date -> status
-  const lookup = forecastData.map(fd => {
-    const map = {};
-    for (const s of fd.statuses) map[s.date] = s;
-    return map;
-  });
-
-  // Header row
-  const headerCells = forecastData.map(fd => `<th>${esc(fd.name)}</th>`).join('');
-
-  // Data rows
-  const rows = allDates.map((date, i) => {
-    const dt = new Date(date + 'T12:00:00');
-    const dayLabel = i === 0 ? 'Tomorrow' : dt.toLocaleDateString('en', { weekday: 'short' });
-    const dateLabel = date.slice(5);
-
-    const cells = lookup.map(locMap => {
-      const s = locMap[date];
-      if (!s) return '<td class="trail-fc-cell">—</td>';
-      return `<td class="trail-fc-cell"><span class="trail-fc-badge ${s.level}">${esc(s.label)}</span></td>`;
-    }).join('');
-
-    return `<tr><td class="trail-fc-day">${dayLabel} <span class="forecast-date">${dateLabel}</span></td>${cells}</tr>`;
-  }).join('');
-
-  trailForecastSection.innerHTML = `
-    <h3>Trail Status Forecast</h3>
-    <div class="trail-forecast-scroll">
-      <table class="trail-forecast-table">
-        <thead><tr><th>Day</th>${headerCells}</tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-    </div>
-  `;
-  trailForecastSection.classList.remove('hidden');
-}
 
 // =============================================================================
 // Bookmark / Remove
@@ -1262,7 +1207,6 @@ function removeLocation(id) {
   const card = document.getElementById(`card-${id}`);
   if (card) card.remove();
   updateEmptyState();
-  renderTrailForecastTable();
 }
 
 function renderSavedDropdown() {
