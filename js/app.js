@@ -861,8 +861,14 @@ providers['openweathermap'] = {
     const fc = await fcRes.json();
 
     const dailyMap = {};
+    const tzOffsetSec = fc.city?.timezone || 0; // seconds offset from UTC
     for (const entry of fc.list) {
-      const date = entry.dt_txt.split(' ')[0];
+      // Convert UTC timestamp to local date using the location's timezone offset
+      const localMs = (entry.dt + tzOffsetSec) * 1000;
+      const ld = new Date(localMs);
+      const date = ld.getUTCFullYear() + '-' +
+        String(ld.getUTCMonth() + 1).padStart(2, '0') + '-' +
+        String(ld.getUTCDate()).padStart(2, '0');
       if (!dailyMap[date]) {
         dailyMap[date] = { maxTemp: -999, minTemp: 999, precip: 0, probMax: 0, gustMax: 0, codes: [], descs: [] };
       }
