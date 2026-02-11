@@ -602,6 +602,8 @@ async function fetchWeather(loc) {
 
   try {
     const data = await providers[state.provider].fetch(loc.lat, loc.lon);
+    console.log(`[${state.provider}] ${loc.name} forecast:`,
+      data.forecast.dates.map((d, i) => `${d}: precip=${data.forecast.precip[i]}mm, hi=${data.forecast.maxTemps[i]}°C`));
     loc.weather = data;
     renderCardContent(loc);
   } catch (err) {
@@ -883,6 +885,9 @@ providers['openweathermap'] = {
     }
 
     const dates = Object.keys(dailyMap).sort();
+    console.log('[OWM] timezone offset (sec):', tzOffsetSec);
+    console.log('[OWM] daily aggregation:', Object.entries(dailyMap).map(([d, dm]) =>
+      `${d}: precip=${dm.precip.toFixed(1)}mm, hi=${dm.maxTemp.toFixed(1)}°C`));
     const forecast = {
       dates,
       icons: dates.map(d => owmIcon(mostFrequent(dailyMap[d].codes))),
