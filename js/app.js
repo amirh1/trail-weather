@@ -149,6 +149,7 @@ function init() {
   });
 
   updateEmptyState();
+  restoreActiveLocations();
 }
 
 // =============================================================================
@@ -205,6 +206,37 @@ function saveApiKeys() {
     if (v) obfuscated[k] = obfuscate(v);
   }
   localStorage.setItem('tw-k', JSON.stringify(obfuscated));
+}
+
+function saveActiveLocations() {
+  const locs = state.locations.map(l => ({ name: l.name, country: l.country, lat: l.lat, lon: l.lon }));
+  localStorage.setItem('tw-active', JSON.stringify(locs));
+}
+
+async function restoreActiveLocations() {
+  try {
+    const raw = localStorage.getItem('tw-active');
+    if (!raw) return;
+    const locs = JSON.parse(raw);
+    if (!Array.isArray(locs) || locs.length === 0) return;
+    for (const s of locs) {
+      if (!s.lat || !s.lon) continue;
+      const loc = {
+        id: Date.now() + Math.random(),
+        name: s.name,
+        country: s.country,
+        lat: s.lat,
+        lon: s.lon,
+        weather: null,
+      };
+      state.locations.push(loc);
+      updateEmptyState();
+      renderCard(loc);
+    }
+    for (const loc of state.locations) {
+      await fetchWeather(loc);
+    }
+  } catch {}
 }
 
 // =============================================================================
@@ -537,6 +569,7 @@ async function selectResult(r) {
     weather: null,
   };
   state.locations.push(loc);
+  saveActiveLocations();
   updateEmptyState();
   renderCard(loc);
   await fetchWeather(loc);
@@ -647,7 +680,7 @@ providers['open-meteo'] = {
       latitude: lat, longitude: lon,
       current: 'temperature_2m,weather_code,wind_speed_10m,wind_direction_10m',
       hourly: 'precipitation',
-      daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max',
+      daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_gusts_10m_max',
       past_days: 7, forecast_days: 7, timezone: tzParam,
     });
     const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
@@ -685,6 +718,7 @@ providers['open-meteo'] = {
       minTemps: daily.temperature_2m_min.slice(todayIndex, end),
       precip: daily.precipitation_sum.slice(todayIndex, end),
       precipProb: daily.precipitation_probability_max.slice(todayIndex, end),
+      windGusts: (daily.wind_gusts_10m_max || []).slice(todayIndex, end),
     };
     // Override today's precip in forecast with our accurate combined value
     forecast.precip[0] = todayTotal;
@@ -747,6 +781,7 @@ providers['weatherapi'] = {
       minTemps: forecastDays.map(fd => fd.day.mintemp_c),
       precip: forecastDays.map(fd => fd.day.totalprecip_mm),
       precipProb: forecastDays.map(fd => fd.day.daily_chance_of_rain),
+      windGusts: forecastDays.map(fd => fd.day.maxwind_kph),
     };
     // Override today's forecast precip with the combined actual+remaining from Open-Meteo
     if (history.todayPrecip) {
@@ -821,13 +856,14 @@ providers['openweathermap'] = {
     for (const entry of fc.list) {
       const date = entry.dt_txt.split(' ')[0];
       if (!dailyMap[date]) {
-        dailyMap[date] = { maxTemp: -999, minTemp: 999, precip: 0, probMax: 0, codes: [], descs: [] };
+        dailyMap[date] = { maxTemp: -999, minTemp: 999, precip: 0, probMax: 0, gustMax: 0, codes: [], descs: [] };
       }
       const dm = dailyMap[date];
       dm.maxTemp = Math.max(dm.maxTemp, entry.main.temp_max);
       dm.minTemp = Math.min(dm.minTemp, entry.main.temp_min);
       dm.precip += (entry.rain?.['3h'] || 0) + (entry.snow?.['3h'] || 0);
       dm.probMax = Math.max(dm.probMax, Math.round((entry.pop || 0) * 100));
+      dm.gustMax = Math.max(dm.gustMax, ((entry.wind?.gust || 0) * 3.6)); // m/s to km/h
       dm.codes.push(entry.weather[0].id);
       dm.descs.push(entry.weather[0].description);
     }
@@ -841,6 +877,7 @@ providers['openweathermap'] = {
       minTemps: dates.map(d => dailyMap[d].minTemp),
       precip: dates.map(d => dailyMap[d].precip),
       precipProb: dates.map(d => dailyMap[d].probMax),
+      windGusts: dates.map(d => dailyMap[d].gustMax || null),
     };
     // Override today's forecast precip with the combined actual+remaining from Open-Meteo
     if (history.todayPrecip) {
@@ -1118,7 +1155,7 @@ function renderForecast(w) {
   const rows = fc.dates.map((d, i) => {
     const dt = new Date(d + 'T12:00:00');
     const isToday = i === 0;
-    const dayLabel = isToday ? 'Today' : dt.toLocaleDateString('en', { weekday: 'short' });
+    const dayLabel = dt.toLocaleDateString('en', { weekday: 'short' });
     const dateLabel = d.slice(5);
     const prob = fc.precipProb[i] != null ? fc.precipProb[i] + '%' : '-';
     const dailyPrecip = fc.precip[i];
@@ -1128,6 +1165,8 @@ function renderForecast(w) {
     const high = toDisplay(fc.maxTemps[i]);
     const low = toDisplay(fc.minTemps[i]);
     const tempStr = (high !== '--' || low !== '--') ? `${high}° / ${low}°` : '-';
+    const gust = fc.windGusts && fc.windGusts[i] != null ? Math.round(fc.windGusts[i]) : null;
+    const gustDisplay = gust != null ? `${gust}` : '-';
 
     // Today uses current trail readiness; future days use projected statuses
     let statusCell;
@@ -1140,11 +1179,12 @@ function renderForecast(w) {
 
     return `
       <tr>
-        <td class="forecast-day ${isToday ? 'today' : ''}">${dayLabel} <span class="forecast-date">${dateLabel}</span></td>
+        <td class="forecast-day">${dayLabel} <span class="forecast-date">${dateLabel}</span></td>
         <td class="icon-col">${fc.icons[i] || ''}</td>
         <td>${tempStr}</td>
         <td class="precip-col">${precipDisplay}</td>
         <td class="precip-col" style="opacity:0.6">${prob}</td>
+        <td class="gust-col">${gustDisplay}</td>
         <td class="status-col">${statusCell}</td>
       </tr>
     `;
@@ -1156,9 +1196,9 @@ function renderForecast(w) {
       <table class="forecast-table">
         <colgroup>
           <col class="col-day"><col class="col-icon"><col class="col-hilo">
-          <col class="col-rain"><col class="col-prob"><col class="col-status">
+          <col class="col-rain"><col class="col-prob"><col class="col-gust"><col class="col-status">
         </colgroup>
-        <thead><tr><th>Day</th><th></th><th>Hi/Lo</th><th class="precip-col">Rain</th><th class="precip-col" style="opacity:0.6">Prob</th><th class="status-col">Status</th></tr></thead>
+        <thead><tr><th>Day</th><th></th><th>Hi/Lo</th><th class="precip-col">Rain</th><th class="precip-col" style="opacity:0.6">Prob</th><th class="gust-col">Gust</th><th class="status-col">Status</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>
@@ -1204,6 +1244,7 @@ function toggleBookmark(loc) {
 
 function removeLocation(id) {
   state.locations = state.locations.filter(l => l.id !== id);
+  saveActiveLocations();
   const card = document.getElementById(`card-${id}`);
   if (card) card.remove();
   updateEmptyState();

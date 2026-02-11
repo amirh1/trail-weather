@@ -672,12 +672,13 @@ main {
   table-layout: fixed;
 }
 
-.forecast-table col.col-day    { width: 18%; }
-.forecast-table col.col-icon   { width: 8%; }
-.forecast-table col.col-hilo   { width: 20%; }
-.forecast-table col.col-rain   { width: 18%; }
-.forecast-table col.col-prob   { width: 14%; }
-.forecast-table col.col-status { width: 22%; }
+.forecast-table col.col-day    { width: 15%; }
+.forecast-table col.col-icon   { width: 7%; }
+.forecast-table col.col-hilo   { width: 17%; }
+.forecast-table col.col-rain   { width: 15%; }
+.forecast-table col.col-prob   { width: 10%; }
+.forecast-table col.col-gust   { width: 10%; }
+.forecast-table col.col-status { width: 26%; }
 
 .forecast-table th {
   text-align: left;
@@ -702,9 +703,10 @@ main {
   color: var(--rain-light);
 }
 
-.forecast-day.today {
-  font-weight: 600;
-  color: var(--color-accent);
+.forecast-table .gust-col {
+  text-align: right;
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
 }
 
 .forecast-date {
