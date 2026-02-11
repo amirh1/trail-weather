@@ -461,6 +461,14 @@ function formatPrecip(mm) {
   return state.unit === 'C' ? val.toFixed(1) : val.toFixed(2);
 }
 
+function windToDisplay(kmh) {
+  if (kmh == null) return null;
+  if (state.unit === 'C') return Math.round(kmh);
+  return Math.round(kmh * 0.621371);
+}
+
+function windUnit() { return state.unit === 'C' ? 'km/h' : 'mph'; }
+
 // =============================================================================
 // Timezone
 // =============================================================================
@@ -986,6 +994,12 @@ function computeTrailReadiness(total, daysSince, precipArr) {
   return { level: 'green', label: 'Send It!' };
 }
 
+function shortTrailLabel(readiness) {
+  if (readiness.level === 'red') return 'Muddy';
+  if (readiness.level === 'yellow') return 'Soft';
+  return 'Send';
+}
+
 // Compute trail status for each future forecast day
 // Slides the 7-day history window forward, filling with forecast data
 function computeForecastTrailStatuses(w) {
@@ -1055,7 +1069,7 @@ function renderCardContent(loc) {
       <div class="current-details">
         <div class="current-icon">${w.current.icon}</div>
         <div class="current-desc">${esc(w.current.desc)}</div>
-        <div class="current-wind">Wind: ${Math.round(w.current.wind_kmh)} km/h ${windDir(w.current.wind_dir_deg)}</div>
+        <div class="current-wind">Wind: ${windToDisplay(w.current.wind_kmh)} ${windUnit()} ${windDir(w.current.wind_dir_deg)}</div>
       </div>
     </div>
     <div class="trail-badge ${w.trailReadiness.level}">${esc(w.trailReadiness.label)}</div>
@@ -1160,21 +1174,21 @@ function renderForecast(w) {
     const prob = fc.precipProb[i] != null ? fc.precipProb[i] + '%' : '-';
     const dailyPrecip = fc.precip[i];
     const precipDisplay = (dailyPrecip != null && dailyPrecip > 0)
-      ? `${formatPrecip(dailyPrecip)} ${precipUnit()}`
+      ? formatPrecip(dailyPrecip)
       : (dailyPrecip === null ? 'n/a' : '-');
     const high = toDisplay(fc.maxTemps[i]);
     const low = toDisplay(fc.minTemps[i]);
-    const tempStr = (high !== '--' || low !== '--') ? `${high}° / ${low}°` : '-';
-    const gust = fc.windGusts && fc.windGusts[i] != null ? Math.round(fc.windGusts[i]) : null;
+    const tempStr = (high !== '--' || low !== '--') ? `${high}°/${low}°` : '-';
+    const gust = fc.windGusts && fc.windGusts[i] != null ? windToDisplay(fc.windGusts[i]) : null;
     const gustDisplay = gust != null ? `${gust}` : '-';
 
     // Today uses current trail readiness; future days use projected statuses
     let statusCell;
     if (isToday) {
-      statusCell = `<span class="trail-fc-badge ${w.trailReadiness.level}">${esc(w.trailReadiness.label)}</span>`;
+      statusCell = `<span class="trail-fc-badge ${w.trailReadiness.level}">${esc(shortTrailLabel(w.trailReadiness))}</span>`;
     } else {
       const ts = trailStatuses[i - 1]; // trailStatuses is 0-indexed from tomorrow
-      statusCell = ts ? `<span class="trail-fc-badge ${ts.level}">${esc(ts.label)}</span>` : '—';
+      statusCell = ts ? `<span class="trail-fc-badge ${ts.level}">${esc(shortTrailLabel(ts))}</span>` : '—';
     }
 
     return `
@@ -1194,11 +1208,7 @@ function renderForecast(w) {
     <div class="forecast-section">
       <h3>${fc.dates.length}-Day Forecast</h3>
       <table class="forecast-table">
-        <colgroup>
-          <col class="col-day"><col class="col-icon"><col class="col-hilo">
-          <col class="col-rain"><col class="col-prob"><col class="col-gust"><col class="col-status">
-        </colgroup>
-        <thead><tr><th>Day</th><th></th><th>Hi/Lo</th><th class="precip-col">Rain</th><th class="precip-col" style="opacity:0.6">Prob</th><th class="gust-col">Gust</th><th class="status-col">Status</th></tr></thead>
+        <thead><tr><th>Day</th><th></th><th>Hi/Lo</th><th class="precip-col">${precipUnit()}</th><th class="precip-col" style="opacity:0.6">Prob</th><th class="gust-col">${windUnit()}</th><th class="status-col">Trail</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>

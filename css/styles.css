@@ -669,16 +669,7 @@ main {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.8rem;
-  table-layout: fixed;
 }
-
-.forecast-table col.col-day    { width: 15%; }
-.forecast-table col.col-icon   { width: 7%; }
-.forecast-table col.col-hilo   { width: 17%; }
-.forecast-table col.col-rain   { width: 15%; }
-.forecast-table col.col-prob   { width: 10%; }
-.forecast-table col.col-gust   { width: 10%; }
-.forecast-table col.col-status { width: 26%; }
 
 .forecast-table th {
   text-align: left;
@@ -691,6 +682,7 @@ main {
 .forecast-table td {
   padding: 0.35rem 0.25rem;
   border-bottom: 1px solid rgba(255,255,255,0.04);
+  white-space: nowrap;
 }
 
 .forecast-table .icon-col {
