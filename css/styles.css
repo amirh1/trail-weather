@@ -731,6 +731,72 @@ main {
   color: var(--color-text);
 }
 
+/* === Trail Status Forecast Table === */
+.trail-forecast-section {
+  margin-top: 1.5rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: 1rem 1.25rem;
+  box-shadow: var(--shadow);
+}
+
+.trail-forecast-section h3 {
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 0.75rem;
+}
+
+.trail-forecast-scroll {
+  overflow-x: auto;
+}
+
+.trail-forecast-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.trail-forecast-table th {
+  text-align: left;
+  color: var(--color-text-muted);
+  font-weight: 500;
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.trail-forecast-table td {
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid rgba(255,255,255,0.04);
+}
+
+.trail-fc-day {
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.trail-fc-cell {
+  text-align: center;
+}
+
+.trail-fc-badge {
+  display: inline-block;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
+.trail-fc-badge.green  { background: var(--green-bg);  color: var(--green); }
+.trail-fc-badge.yellow { background: var(--yellow-bg); color: var(--yellow); }
+.trail-fc-badge.red    { background: var(--red-bg);    color: var(--red); }
+
 /* === Empty State === */
 .empty-state {
   text-align: center;

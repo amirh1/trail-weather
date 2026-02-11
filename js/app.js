@@ -96,6 +96,7 @@ const settingsSave = document.getElementById('settings-save');
 const settingsError = document.getElementById('settings-error');
 const footerProvider = document.getElementById('footer-provider');
 const activeProviderSelect = document.getElementById('active-provider-select');
+const trailForecastSection = document.getElementById('trail-forecast-section');
 
 const keyInputs = {
   weatherapi: document.getElementById('key-weatherapi'),
@@ -942,11 +943,35 @@ function computeTrailReadiness(total, daysSince, precipArr) {
   // Thresholds in mm (converted from inches for internal use)
   // 3 in ≈ 76.2mm, 0.3 in ≈ 7.62mm, 1 in ≈ 25.4mm
   if (daysSince === null) return { level: 'green', label: 'Send It!' };
-  if (total > 76.2 && daysSince < 3) return { level: 'red', label: 'Too Muddy - Stay Off Trails' };
-  if (daysSince <= 1 && (todayPrecip + yesterdayPrecip) > 7.62) return { level: 'red', label: 'Too Muddy - Stay Off Trails' };
+  if (total > 76.2 && daysSince < 3) return { level: 'red', label: 'Too Muddy' };
+  if (daysSince <= 1 && (todayPrecip + yesterdayPrecip) > 7.62) return { level: 'red', label: 'Too Muddy' };
   if (daysSince >= 3 && total < 25.4) return { level: 'green', label: 'Send It!' };
-  if (daysSince <= 2 || total >= 25.4) return { level: 'yellow', label: 'Caution - May Be Soft' };
+  if (daysSince <= 2 || total >= 25.4) return { level: 'yellow', label: 'Maybe Soft' };
   return { level: 'green', label: 'Send It!' };
+}
+
+// Compute trail status for each future forecast day
+// Slides the 7-day history window forward, filling with forecast data
+function computeForecastTrailStatuses(w) {
+  if (!w.past7 || !w.forecast) return [];
+  const past = w.past7.precip;      // 8 elements: [d-7 .. d-1, today]
+  const fcPrecip = w.forecast.precip; // [today, day+1, day+2, ...]
+  const fcDates = w.forecast.dates;
+  const results = [];
+
+  for (let n = 1; n < fcPrecip.length; n++) {
+    // Build 8-element window: shift history forward by n, append forecast days
+    const historyPart = past.slice(n);                // (8-n) elements from original history
+    const forecastPart = fcPrecip.slice(1, n + 1);    // n elements from forecast (days 1..n)
+    const window = historyPart.concat(forecastPart);  // always 8 elements
+
+    const total = window.reduce((s, v) => s + (v || 0), 0);
+    const daysSince = calcDaysSinceRain(window);
+    const readiness = computeTrailReadiness(total, daysSince, window);
+
+    results.push({ date: fcDates[n], level: readiness.level, label: readiness.label });
+  }
+  return results;
 }
 
 // =============================================================================
@@ -1002,6 +1027,7 @@ function renderCardContent(loc) {
     ${renderForecast(w)}
     ${renderCardMeta(w)}
   `;
+  renderTrailForecastTable();
 }
 
 function renderCardError(loc, msg) {
@@ -1144,6 +1170,72 @@ function rerenderAllCards() {
   });
 }
 
+function renderTrailForecastTable() {
+  const locsWithWeather = state.locations.filter(l => l.weather && l.weather.past7 && l.weather.forecast);
+  if (locsWithWeather.length === 0) {
+    trailForecastSection.classList.add('hidden');
+    trailForecastSection.innerHTML = '';
+    return;
+  }
+
+  // Compute forecast trail statuses for each location
+  const forecastData = locsWithWeather.map(loc => ({
+    name: loc.name,
+    statuses: computeForecastTrailStatuses(loc.weather),
+  }));
+
+  // Collect all unique forecast dates across locations
+  const allDates = [];
+  const dateSet = new Set();
+  for (const fd of forecastData) {
+    for (const s of fd.statuses) {
+      if (!dateSet.has(s.date)) { dateSet.add(s.date); allDates.push(s.date); }
+    }
+  }
+  allDates.sort();
+
+  if (allDates.length === 0) {
+    trailForecastSection.classList.add('hidden');
+    return;
+  }
+
+  // Build lookup: location index -> date -> status
+  const lookup = forecastData.map(fd => {
+    const map = {};
+    for (const s of fd.statuses) map[s.date] = s;
+    return map;
+  });
+
+  // Header row
+  const headerCells = forecastData.map(fd => `<th>${esc(fd.name)}</th>`).join('');
+
+  // Data rows
+  const rows = allDates.map((date, i) => {
+    const dt = new Date(date + 'T12:00:00');
+    const dayLabel = i === 0 ? 'Tomorrow' : dt.toLocaleDateString('en', { weekday: 'short' });
+    const dateLabel = date.slice(5);
+
+    const cells = lookup.map(locMap => {
+      const s = locMap[date];
+      if (!s) return '<td class="trail-fc-cell">—</td>';
+      return `<td class="trail-fc-cell"><span class="trail-fc-badge ${s.level}">${esc(s.label)}</span></td>`;
+    }).join('');
+
+    return `<tr><td class="trail-fc-day">${dayLabel} <span class="forecast-date">${dateLabel}</span></td>${cells}</tr>`;
+  }).join('');
+
+  trailForecastSection.innerHTML = `
+    <h3>Trail Status Forecast</h3>
+    <div class="trail-forecast-scroll">
+      <table class="trail-forecast-table">
+        <thead><tr><th>Day</th>${headerCells}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  `;
+  trailForecastSection.classList.remove('hidden');
+}
+
 // =============================================================================
 // Bookmark / Remove
 // =============================================================================
@@ -1170,6 +1262,7 @@ function removeLocation(id) {
   const card = document.getElementById(`card-${id}`);
   if (card) card.remove();
   updateEmptyState();
+  renderTrailForecastTable();
 }
 
 function renderSavedDropdown() {
