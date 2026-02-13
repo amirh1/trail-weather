@@ -1333,9 +1333,12 @@ function computeTrailReadiness(total, daysSince, precipArr, thresholds) {
   const t = thresholds || state.trailDefaults;
 
   // Rule 1: no data
-  if (total == null || daysSince === undefined || daysSince === null) {
+  if (total == null || daysSince === undefined) {
     return { level: 'yellow', label: 'No data' };
   }
+
+  // No rain found in the entire window → green
+  if (daysSince === null) return { level: 'green', label: 'Send It!' };
 
   // "last 2d total" = sum of last 2 elements of precipArr
   const last2d = (precipArr[precipArr.length - 1] || 0) + (precipArr[precipArr.length - 2] || 0);
