@@ -17,6 +17,7 @@
         <option value="weatherapi">⚡ WeatherAPI.com</option>
         <option value="open-meteo">🌍 Open-Meteo</option>
         <option value="openweathermap">🌦️ OpenWeatherMap</option>
+        <option value="synoptic">📡 Synoptic</option>
       </select>
       <select id="timezone-select" aria-label="Timezone"></select>
       <div class="saved-locations-wrap">
@@ -43,6 +44,7 @@
             <option value="weatherapi">⚡ WeatherAPI.com (recommended)</option>
             <option value="open-meteo">🌍 Open-Meteo (free, no key)</option>
             <option value="openweathermap">🌦️ OpenWeatherMap</option>
+            <option value="synoptic">📡 Synoptic</option>
           </select>
           <p id="provider-note" class="setting-note"></p>
         </div>
@@ -68,6 +70,46 @@
           </div>
           <div class="key-status" id="status-openweathermap"></div>
           <p class="setting-note">Free at <a href="https://home.openweathermap.org/users/sign_up" target="_blank" rel="noopener">openweathermap.org</a> — gives current + 5-day forecast</p>
+        </div>
+
+        <div class="setting-group">
+          <label for="key-synoptic">Synoptic Data Token</label>
+          <div class="key-input-wrap">
+            <input type="password" id="key-synoptic" placeholder="Paste your token here" autocomplete="off" spellcheck="false">
+            <button type="button" class="key-toggle-vis" data-target="key-synoptic" title="Show/hide token">&#128065;</button>
+          </div>
+          <div class="key-status" id="status-synoptic"></div>
+          <p class="setting-note">Free at <a href="https://synopticdata.com/weatherapi/" target="_blank" rel="noopener">synopticdata.com</a> — station-based current conditions from 170k+ stations</p>
+        </div>
+
+        <div class="settings-divider"></div>
+        <h3 class="settings-section-title">Trail Condition Thresholds</h3>
+        <div class="setting-group trail-defaults-group">
+          <p class="setting-note">Customize when trails are marked red (muddy), yellow (soft), or green (send it).</p>
+          <div class="trail-rule">
+            <span class="rule-label red">Red if:</span>
+            7d total &gt; <input type="number" id="td-A" step="0.1" class="threshold-input"> <span class="threshold-unit">in</span>
+            AND last rain &lt; <input type="number" id="td-B" step="1" class="threshold-input threshold-days"> days
+          </div>
+          <div class="trail-rule">
+            <span class="rule-label red">Red if:</span>
+            3d total &gt; <input type="number" id="td-H" step="0.1" class="threshold-input"> <span class="threshold-unit">in</span>
+            AND last rain &le; <input type="number" id="td-G" step="1" class="threshold-input threshold-days"> days
+          </div>
+          <div class="trail-rule">
+            <span class="rule-label red">Red if:</span>
+            2d total &gt; <input type="number" id="td-D" step="0.1" class="threshold-input"> <span class="threshold-unit">in</span>
+            AND last rain &le; <input type="number" id="td-C" step="1" class="threshold-input threshold-days"> days
+          </div>
+          <div class="trail-rule">
+            <span class="rule-label yellow">Yellow if:</span>
+            3d total &le; <input type="number" id="td-F" step="0.1" class="threshold-input"> <span class="threshold-unit">in</span>
+            AND last rain &le; <input type="number" id="td-E" step="1" class="threshold-input threshold-days"> days
+          </div>
+          <div class="trail-rule">
+            <span class="rule-label green">Otherwise:</span> Green — Send It!
+          </div>
+          <button id="trail-defaults-reset" class="btn-secondary">Reset to App Defaults</button>
         </div>
 
         <div class="storage-warning">

@@ -1,13 +1,20 @@
 // =============================================================================
 // State
 // =============================================================================
+
+// App's built-in trail threshold defaults (never changes at runtime)
+// Precip values in mm: A=3.0in→76.2mm, D=0.3in→7.62mm, F=0.5in→12.7mm, H=0.5in→12.7mm
+// Day values: B=3d, C=1d, E=2d, G=2d
+const TRAIL_DEFAULTS = { A: 76.2, B: 3, C: 1, D: 7.62, E: 2, F: 12.7, G: 2, H: 12.7 };
+
 const state = {
-  locations: [],       // { id, name, country, lat, lon, weather }
+  locations: [],       // { id, name, country, lat, lon, weather, trailOverrides, useGlobalTrail }
   unit: 'F',           // 'F' or 'C'
   timezone: 'auto',    // 'auto' or IANA timezone string
   provider: 'weatherapi',
   apiKeys: {},         // { weatherapi: '...', openweathermap: '...' } (plaintext in memory)
   savedLocations: [],
+  trailDefaults: { ...TRAIL_DEFAULTS },
 };
 
 const MAX_LOCATIONS = 4;
@@ -57,6 +64,16 @@ const PROVIDER_INFO = {
     hasHistory: false,
     forecastDays: 5,
   },
+  'synoptic': {
+    name: 'Synoptic',
+    icon: '📡',
+    needsKey: true,
+    keyField: 'synoptic',
+    note: 'Station-based observations from 170k+ stations. Current conditions + 7-day precip history from nearest station. Forecast via Open-Meteo.',
+    tip: 'Great for hyper-local conditions from nearby weather stations.',
+    hasHistory: true,
+    forecastDays: 7,
+  },
 };
 
 // =============================================================================
@@ -100,11 +117,13 @@ const activeProviderSelect = document.getElementById('active-provider-select');
 const keyInputs = {
   weatherapi: document.getElementById('key-weatherapi'),
   openweathermap: document.getElementById('key-openweathermap'),
+  synoptic: document.getElementById('key-synoptic'),
 };
 
 const keyStatuses = {
   weatherapi: document.getElementById('status-weatherapi'),
   openweathermap: document.getElementById('status-openweathermap'),
+  synoptic: document.getElementById('status-synoptic'),
 };
 
 // =============================================================================
@@ -135,6 +154,16 @@ function init() {
   });
   providerSelect.addEventListener('change', updateProviderUI);
   settingsSave.addEventListener('click', saveSettings);
+
+  // Trail defaults reset button
+  const trailResetBtn = document.getElementById('trail-defaults-reset');
+  if (trailResetBtn) {
+    trailResetBtn.addEventListener('click', () => {
+      state.trailDefaults = { ...TRAIL_DEFAULTS };
+      saveTrailDefaults();
+      populateTrailDefaults();
+    });
+  }
 
   // Key visibility toggles
   document.querySelectorAll('.key-toggle-vis').forEach(btn => {
@@ -193,12 +222,23 @@ function loadPreferences() {
   if (saved) {
     try { state.savedLocations = JSON.parse(saved); } catch {}
   }
+
+  // Load trail defaults
+  try {
+    const td = localStorage.getItem('tw-trail-defaults');
+    if (td) {
+      const parsed = JSON.parse(td);
+      state.trailDefaults = { ...TRAIL_DEFAULTS, ...parsed };
+    }
+  } catch {}
 }
 
 function saveUnit() { localStorage.setItem('tw-unit', state.unit); }
 function saveTimezone() { localStorage.setItem('tw-timezone', state.timezone); }
 function saveProvider() { localStorage.setItem('tw-provider', state.provider); }
 function saveFavorites() { localStorage.setItem('tw-saved', JSON.stringify(state.savedLocations)); }
+
+function saveTrailDefaults() { localStorage.setItem('tw-trail-defaults', JSON.stringify(state.trailDefaults)); }
 
 function saveApiKeys() {
   const obfuscated = {};
@@ -209,7 +249,11 @@ function saveApiKeys() {
 }
 
 function saveActiveLocations() {
-  const locs = state.locations.map(l => ({ name: l.name, country: l.country, lat: l.lat, lon: l.lon }));
+  const locs = state.locations.map(l => ({
+    name: l.name, country: l.country, lat: l.lat, lon: l.lon,
+    trailOverrides: l.trailOverrides || null,
+    useGlobalTrail: l.useGlobalTrail !== false,
+  }));
   localStorage.setItem('tw-active', JSON.stringify(locs));
 }
 
@@ -228,6 +272,8 @@ async function restoreActiveLocations() {
         lat: s.lat,
         lon: s.lon,
         weather: null,
+        trailOverrides: s.trailOverrides || null,
+        useGlobalTrail: s.useGlobalTrail !== false,
       };
       state.locations.push(loc);
       updateEmptyState();
@@ -265,8 +311,26 @@ function openSettings() {
     }
   }
 
+  // Populate trail threshold inputs
+  populateTrailDefaults();
+
   settingsError.classList.add('hidden');
   settingsOverlay.classList.remove('hidden');
+}
+
+function populateTrailDefaults() {
+  const t = state.trailDefaults;
+  const toDisp = state.unit === 'C' ? (v) => v.toFixed(1) : (v) => (v * 0.03937).toFixed(1);
+  const fields = { A: 'td-A', B: 'td-B', C: 'td-C', D: 'td-D', E: 'td-E', F: 'td-F', G: 'td-G', H: 'td-H' };
+  const precipKeys = ['A', 'D', 'F', 'H'];
+  for (const [key, id] of Object.entries(fields)) {
+    const el = document.getElementById(id);
+    if (el) el.value = precipKeys.includes(key) ? toDisp(t[key]) : t[key];
+  }
+  // Update unit labels
+  document.querySelectorAll('.trail-defaults-group .threshold-unit').forEach(el => {
+    el.textContent = precipUnit();
+  });
 }
 
 function closeSettings() {
@@ -347,6 +411,23 @@ async function saveSettings() {
     }
   }
 
+  // Save trail thresholds
+  const toMm = state.unit === 'C' ? 1 : 25.4;
+  const tdEls = {};
+  for (const id of ['A','B','C','D','E','F','G','H']) {
+    tdEls[id] = document.getElementById('td-' + id);
+  }
+  if (Object.values(tdEls).every(Boolean)) {
+    const precipKeys = ['A', 'D', 'F', 'H'];
+    const vals = {};
+    for (const [k, el] of Object.entries(tdEls)) {
+      const v = parseFloat(el.value) || 0;
+      vals[k] = precipKeys.includes(k) ? v * toMm : v;
+    }
+    state.trailDefaults = vals;
+    saveTrailDefaults();
+  }
+
   // Save everything
   state.apiKeys = newKeys;
   saveApiKeys();
@@ -381,6 +462,20 @@ async function validateApiKey(provider, key) {
       }
       if (!res.ok) {
         return { valid: false, message: `OpenWeatherMap returned error ${res.status}. Try again later.` };
+      }
+      return { valid: true };
+    }
+
+    if (provider === 'synoptic') {
+      const res = await fetch(
+        `https://api.synopticdata.com/v2/stations/latest?token=${encodeURIComponent(key)}&radius=40.76,-111.84,5&vars=air_temp&limit=1`
+      );
+      if (!res.ok) {
+        return { valid: false, message: `Synoptic API returned error ${res.status}. Check your token.` };
+      }
+      const data = await res.json();
+      if (data.SUMMARY?.RESPONSE_CODE === 2) {
+        return { valid: false, message: 'Synoptic token is invalid or expired. Check your token at synopticdata.com.' };
       }
       return { valid: true };
     }
@@ -575,6 +670,8 @@ async function selectResult(r) {
     lat: r.latitude,
     lon: r.longitude,
     weather: null,
+    trailOverrides: null,
+    useGlobalTrail: true,
   };
   state.locations.push(loc);
   saveActiveLocations();
@@ -602,6 +699,15 @@ async function fetchWeather(loc) {
 
   try {
     const data = await providers[state.provider].fetch(loc.lat, loc.lon);
+    // Compute trail readiness using resolved thresholds for this location
+    const thresholds = getThresholds(loc);
+    if (data.precipForReadiness) {
+      data.trailReadiness = computeTrailReadiness(
+        data.totalPastPrecip, data.daysSinceRain, data.precipForReadiness, thresholds
+      );
+    } else {
+      data.trailReadiness = { level: 'yellow', label: 'No data' };
+    }
     loc.weather = data;
     renderCardContent(loc);
   } catch (err) {
@@ -668,10 +774,9 @@ async function fetchOpenMeteoHistory(lat, lon, forecastDays) {
   const totalWithToday = totalPastPrecip + todayActual;
   const precipForReadiness = pastOnly.concat([todayActual]);
   const daysSinceRain = calcDaysSinceRain(precipForReadiness);
-  const trailReadiness = computeTrailReadiness(totalWithToday, daysSinceRain, precipForReadiness);
 
   return {
-    past7, todayPrecip, totalPastPrecip: totalWithToday, daysSinceRain, trailReadiness,
+    past7, todayPrecip, totalPastPrecip: totalWithToday, daysSinceRain, precipForReadiness,
     timezone: d.timezone,
     tzAbbrev: d.timezone_abbreviation,
     todayDate: daily.time[todayIndex],
@@ -735,7 +840,6 @@ providers['open-meteo'] = {
     const totalPastPrecip = pastOnly.reduce((s, v) => s + (v || 0), 0) + todayActual;
     const precipForReadiness = pastOnly.concat([todayActual]);
     const daysSinceRain = calcDaysSinceRain(precipForReadiness);
-    const trailReadiness = computeTrailReadiness(totalPastPrecip, daysSinceRain, precipForReadiness);
 
     return {
       current: {
@@ -745,7 +849,7 @@ providers['open-meteo'] = {
         wind_kmh: d.current.wind_speed_10m,
         wind_dir_deg: d.current.wind_direction_10m,
       },
-      past7, forecast, todayPrecip, totalPastPrecip, daysSinceRain, trailReadiness,
+      past7, forecast, todayPrecip, totalPastPrecip, daysSinceRain, precipForReadiness,
       meta: {
         timezone: d.timezone,
         tzAbbrev: d.timezone_abbreviation,
@@ -835,7 +939,6 @@ providers['weatherapi'] = {
     const precipForReadiness = [...pastPrecip, todayActual];
     const totalPastPrecip = precipForReadiness.reduce((s, v) => s + (v || 0), 0);
     const daysSinceRain = calcDaysSinceRain(precipForReadiness);
-    const trailReadiness = computeTrailReadiness(totalPastPrecip, daysSinceRain, precipForReadiness);
 
     const todayPrecip = { actual: todayActual, forecastRemaining: todayForecastRemaining, total: todayTotal };
 
@@ -852,7 +955,7 @@ providers['weatherapi'] = {
       todayPrecip,
       totalPastPrecip,
       daysSinceRain,
-      trailReadiness,
+      precipForReadiness,
       meta: {
         timezone: d.location.tz_id,
         tzAbbrev: '',
@@ -956,7 +1059,7 @@ providers['openweathermap'] = {
       todayPrecip: history.todayPrecip,
       totalPastPrecip: history.totalPastPrecip,
       daysSinceRain: history.daysSinceRain,
-      trailReadiness: history.trailReadiness,
+      precipForReadiness: history.precipForReadiness,
       meta: {
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         tzAbbrev: '',
@@ -982,6 +1085,197 @@ function owmIcon(id) {
   return '🌡️';
 }
 
+// ---------------------------------------------------------------------------
+// Synoptic Data
+// Current conditions + precipitation history from nearest weather station;
+// forecast via Open-Meteo
+// ---------------------------------------------------------------------------
+providers['synoptic'] = {
+  async fetch(lat, lon) {
+    const key = state.apiKeys['synoptic'];
+    if (!key) throw new Error('No API token configured for Synoptic. Open Settings to add your token.');
+
+    // Build start date for 7-day history: YYYYmmddHHMM format
+    const now = new Date();
+    const histStart = new Date(now);
+    histStart.setDate(histStart.getDate() - 7);
+    histStart.setHours(0, 0, 0, 0);
+    const fmtDate = (d) => d.getFullYear() +
+      String(d.getMonth() + 1).padStart(2, '0') +
+      String(d.getDate()).padStart(2, '0') +
+      String(d.getHours()).padStart(2, '0') +
+      String(d.getMinutes()).padStart(2, '0');
+
+    // Fetch Synoptic current + Synoptic precip history + Open-Meteo forecast in parallel
+    const [synRes, precipRes, omForecast] = await Promise.all([
+      fetch(`https://api.synopticdata.com/v2/stations/latest?token=${encodeURIComponent(key)}&radius=${lat},${lon},30&vars=air_temp,wind_speed,wind_direction,weather_condition&units=metric&limit=1`),
+      fetch(`https://api.synopticdata.com/v2/stations/precip?token=${encodeURIComponent(key)}&radius=${lat},${lon},30&start=${fmtDate(histStart)}&end=${fmtDate(now)}&pmode=intervals&interval=day&units=metric&limit=1`),
+      fetchOpenMeteoForecast(lat, lon),
+    ]);
+
+    if (!synRes.ok) throw new Error('Synoptic API error: ' + synRes.status);
+    const syn = await synRes.json();
+
+    if (syn.SUMMARY?.RESPONSE_CODE === 2) {
+      throw new Error('Synoptic token is invalid or expired. Check your token at synopticdata.com.');
+    }
+
+    const station = syn.STATION?.[0];
+    if (!station) {
+      throw new Error('No Synoptic weather stations found within 30 miles of this location.');
+    }
+
+    const obs = station.OBSERVATIONS || {};
+    const tempC = obs.air_temp_value_1?.value ?? null;
+    const windMs = obs.wind_speed_value_1?.value ?? null;
+    const windDir = obs.wind_direction_value_1?.value ?? null;
+    const weatherCond = obs.weather_condition_value_1d?.value ?? null;
+
+    const desc = weatherCond ? String(weatherCond) : (tempC != null ? 'Station observation' : 'No data');
+    const icon = synopticIcon(weatherCond, tempC);
+
+    // Parse Synoptic precipitation history
+    let past7, todayPrecip, totalPastPrecip, daysSinceRain, precipForReadiness;
+    let historySource = 'Synoptic';
+
+    if (precipRes.ok) {
+      const precipData = await precipRes.json();
+      const precipStation = precipData.STATION?.[0];
+      const precipObs = precipStation?.OBSERVATIONS?.precipitation;
+
+      if (precipObs && precipObs.length > 0) {
+        // Build daily precip array from Synoptic intervals
+        // Each entry has: total, first_report, last_report
+        const dailyPrecip = buildSynopticDailyPrecip(precipObs, histStart, now);
+
+        // dailyPrecip is [d-7, d-6, ..., d-1, today] — 8 entries
+        const todayVal = dailyPrecip[dailyPrecip.length - 1] || 0;
+        const pastOnly = dailyPrecip.slice(0, -1); // days d-7 through d-1
+
+        // Build date labels
+        const dates = [];
+        for (let i = 7; i >= 0; i--) {
+          const d = new Date(now);
+          d.setDate(d.getDate() - i);
+          dates.push(d.toISOString().slice(0, 10));
+        }
+
+        past7 = { dates, precip: dailyPrecip };
+        todayPrecip = { actual: todayVal, forecastRemaining: 0, total: todayVal };
+        precipForReadiness = pastOnly.concat([todayVal]);
+        totalPastPrecip = precipForReadiness.reduce((s, v) => s + (v || 0), 0);
+        daysSinceRain = calcDaysSinceRain(precipForReadiness);
+      }
+    }
+
+    // Fallback to Open-Meteo history if Synoptic precip data is unavailable
+    if (!past7) {
+      historySource = 'Open-Meteo';
+      const history = await fetchOpenMeteoHistory(lat, lon, 1);
+      past7 = history.past7;
+      todayPrecip = history.todayPrecip;
+      totalPastPrecip = history.totalPastPrecip;
+      daysSinceRain = history.daysSinceRain;
+      precipForReadiness = history.precipForReadiness;
+    }
+
+    const todayDate = new Date().toISOString().slice(0, 10);
+
+    return {
+      current: {
+        temp_c: tempC,
+        desc: desc,
+        icon: icon,
+        wind_kmh: windMs != null ? windMs * 3.6 : null,
+        wind_dir_deg: windDir,
+      },
+      past7,
+      forecast: omForecast,
+      todayPrecip,
+      totalPastPrecip,
+      daysSinceRain,
+      precipForReadiness,
+      meta: {
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        tzAbbrev: '',
+        todayDate,
+        providerName: 'Synoptic',
+        providerIcon: '📡',
+        notes: [`Station: ${station.NAME || station.STID}`, `History: ${historySource}`, 'Forecast: Open-Meteo'],
+      },
+    };
+  },
+};
+
+// Build an 8-element daily precip array [d-7 .. today] from Synoptic interval data
+function buildSynopticDailyPrecip(precipIntervals, histStart, now) {
+  // Create a map of date string → total mm
+  const dailyMap = {};
+  for (let i = 7; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - i);
+    dailyMap[d.toISOString().slice(0, 10)] = 0;
+  }
+
+  for (const interval of precipIntervals) {
+    if (interval.total == null) continue;
+    // Use first_report or last_report to determine which day this interval belongs to
+    const reportDate = (interval.last_report || interval.first_report || '').slice(0, 10);
+    if (reportDate && dailyMap.hasOwnProperty(reportDate)) {
+      dailyMap[reportDate] += interval.total;
+    }
+  }
+
+  // Return ordered array from oldest to newest
+  const result = [];
+  for (let i = 7; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    result.push(dailyMap[key] || 0);
+  }
+  return result;
+}
+
+// Fetch Open-Meteo 7-day forecast (used by Synoptic provider)
+async function fetchOpenMeteoForecast(lat, lon) {
+  const tzParam = state.timezone === 'auto' ? 'auto' : state.timezone;
+  const params = new URLSearchParams({
+    latitude: lat, longitude: lon,
+    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_gusts_10m_max',
+    forecast_days: 7, timezone: tzParam,
+  });
+  const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
+  if (!res.ok) throw new Error('Open-Meteo forecast error: ' + res.status);
+  const d = await res.json();
+  const daily = d.daily;
+  return {
+    dates: daily.time,
+    icons: daily.weather_code.map(wmoIcon),
+    descs: daily.weather_code.map(wmoDesc),
+    maxTemps: daily.temperature_2m_max,
+    minTemps: daily.temperature_2m_min,
+    precip: daily.precipitation_sum,
+    precipProb: daily.precipitation_probability_max,
+    windGusts: daily.wind_gusts_10m_max || [],
+  };
+}
+
+function synopticIcon(weatherCond, tempC) {
+  if (!weatherCond) {
+    if (tempC == null) return '🌡️';
+    return '🌤️'; // default for station with no weather condition
+  }
+  const w = String(weatherCond).toLowerCase();
+  if (w.includes('thunder')) return '⛈️';
+  if (w.includes('snow') || w.includes('blizzard') || w.includes('ice')) return '❄️';
+  if (w.includes('rain') || w.includes('drizzle') || w.includes('shower')) return '🌧️';
+  if (w.includes('fog') || w.includes('mist') || w.includes('haze')) return '🌫️';
+  if (w.includes('cloud') || w.includes('overcast')) return '☁️';
+  if (w.includes('clear') || w.includes('fair') || w.includes('sunny')) return '☀️';
+  if (w.includes('partly') || w.includes('scattered')) return '⛅';
+  return '🌤️';
+}
 
 // =============================================================================
 // WMO weather code helpers (Open-Meteo)
@@ -1028,20 +1322,39 @@ function calcDaysSinceRain(precipArr) {
   return null;
 }
 
-function computeTrailReadiness(total, daysSince, precipArr) {
-  if (total == null || daysSince === undefined) {
-    return { level: 'yellow', label: 'Insufficient History Data' };
+function getThresholds(loc) {
+  if (loc && loc.useGlobalTrail === false && loc.trailOverrides) {
+    return loc.trailOverrides;
   }
-  const todayPrecip = precipArr[precipArr.length - 1] || 0;
-  const yesterdayPrecip = precipArr[precipArr.length - 2] || 0;
+  return state.trailDefaults;
+}
 
-  // Thresholds in mm (converted from inches for internal use)
-  // 3 in ≈ 76.2mm, 0.3 in ≈ 7.62mm, 1 in ≈ 25.4mm
-  if (daysSince === null) return { level: 'green', label: 'Send It!' };
-  if (total > 76.2 && daysSince < 3) return { level: 'red', label: 'Too Muddy' };
-  if (daysSince <= 1 && (todayPrecip + yesterdayPrecip) > 7.62) return { level: 'red', label: 'Too Muddy' };
-  if (daysSince >= 3 && total < 25.4) return { level: 'green', label: 'Send It!' };
-  if (daysSince <= 2 || total >= 25.4) return { level: 'yellow', label: 'Maybe Soft' };
+function computeTrailReadiness(total, daysSince, precipArr, thresholds) {
+  const t = thresholds || state.trailDefaults;
+
+  // Rule 1: no data
+  if (total == null || daysSince === undefined || daysSince === null) {
+    return { level: 'yellow', label: 'No data' };
+  }
+
+  // "last 2d total" = sum of last 2 elements of precipArr
+  const last2d = (precipArr[precipArr.length - 1] || 0) + (precipArr[precipArr.length - 2] || 0);
+  // "last 3d total" = sum of last 3 elements of precipArr
+  const last3d = last2d + (precipArr[precipArr.length - 3] || 0);
+
+  // Rule 2: 7d total > A AND last rain < B days → red
+  if (total > t.A && daysSince < t.B) return { level: 'red', label: 'Too Muddy' };
+
+  // Rule 3: last rain ≤ G days AND last 3d total > H → red
+  if (daysSince <= t.G && last3d > t.H) return { level: 'red', label: 'Too Muddy' };
+
+  // Rule 4: last rain ≤ C days AND last 2d total > D → red
+  if (daysSince <= t.C && last2d > t.D) return { level: 'red', label: 'Too Muddy' };
+
+  // Rule 5: last rain ≤ E days AND last 3d total ≤ F → yellow
+  if (daysSince <= t.E && last3d <= t.F) return { level: 'yellow', label: 'Maybe Soft' };
+
+  // Rule 6: otherwise → green
   return { level: 'green', label: 'Send It!' };
 }
 
@@ -1053,7 +1366,7 @@ function shortTrailLabel(readiness) {
 
 // Compute trail status for each future forecast day
 // Slides the 7-day history window forward, filling with forecast data
-function computeForecastTrailStatuses(w) {
+function computeForecastTrailStatuses(w, thresholds) {
   if (!w.past7 || !w.forecast) return [];
   const past = w.past7.precip;      // 8 elements: [d-7 .. d-1, today]
   const fcPrecip = w.forecast.precip; // [today, day+1, day+2, ...]
@@ -1068,11 +1381,41 @@ function computeForecastTrailStatuses(w) {
 
     const total = window.reduce((s, v) => s + (v || 0), 0);
     const daysSince = calcDaysSinceRain(window);
-    const readiness = computeTrailReadiness(total, daysSince, window);
+    const readiness = computeTrailReadiness(total, daysSince, window, thresholds);
 
     results.push({ date: fcDates[n], level: readiness.level, label: readiness.label });
   }
   return results;
+}
+
+// =============================================================================
+// Trail Threshold Helpers
+// =============================================================================
+function readTrailInputs(container) {
+  const keys = ['A','B','C','D','E','F','G','H'];
+  const precipKeys = ['A','D','F','H'];
+  const toMm = state.unit === 'C' ? 1 : 25.4;
+  const vals = {};
+  for (const k of keys) {
+    const v = parseFloat(container.querySelector('.ts-' + k)?.value) || 0;
+    vals[k] = precipKeys.includes(k) ? v * toMm : v;
+  }
+  return vals;
+}
+
+function recomputeAndRerenderTrail(loc) {
+  const w = loc.weather;
+  if (!w || !w.precipForReadiness) return;
+  const thresholds = getThresholds(loc);
+  w.trailReadiness = computeTrailReadiness(w.totalPastPrecip, w.daysSinceRain, w.precipForReadiness, thresholds);
+  // Preserve trail-settings panel open/closed state across re-render
+  const card = document.getElementById(`card-${loc.id}`);
+  const wasOpen = card && !card.querySelector('.trail-settings')?.classList.contains('hidden');
+  renderCardContent(loc);
+  if (wasOpen && card) {
+    const panel = card.querySelector('.trail-settings');
+    if (panel) panel.classList.remove('hidden');
+  }
 }
 
 // =============================================================================
@@ -1114,6 +1457,15 @@ function renderCardContent(loc) {
   const body = card.querySelector('.card-body');
   const w = loc.weather;
 
+  const thresholds = getThresholds(loc);
+  const pUnit = precipUnit();
+  const isGlobal = loc.useGlobalTrail !== false;
+  const overrides = loc.trailOverrides || state.trailDefaults;
+
+  // Convert mm thresholds to display units for inputs
+  function threshDispPrecip(v) { return state.unit === 'C' ? v.toFixed(1) : (v * 0.03937).toFixed(1); }
+  function threshDispDays(v) { return v; }
+
   body.innerHTML = `
     <div class="current-conditions">
       <div class="current-temp">${toDisplay(w.current.temp_c)}${unitLabel()}</div>
@@ -1123,11 +1475,76 @@ function renderCardContent(loc) {
         <div class="current-wind">Wind: ${windToDisplay(w.current.wind_kmh)} ${windUnit()} ${windDir(w.current.wind_dir_deg)}</div>
       </div>
     </div>
-    <div class="trail-badge ${w.trailReadiness.level}">${esc(w.trailReadiness.label)}</div>
+    <div class="trail-badge-wrap">
+      <div class="trail-badge ${w.trailReadiness.level}">${esc(w.trailReadiness.label)}</div>
+      <button class="trail-gear" title="Trail threshold settings">&#9881;</button>
+    </div>
+    <div class="trail-settings hidden" data-loc-id="${loc.id}">
+      <label class="trail-settings-check">
+        <input type="checkbox" class="trail-global-toggle" ${isGlobal ? 'checked' : ''}> Use global defaults
+      </label>
+      <div class="trail-settings-fields ${isGlobal ? 'disabled' : ''}">
+        <div class="trail-rule">
+          <span class="rule-label red">Red:</span>
+          7d &gt; <input type="number" step="0.1" class="threshold-input ts-A" value="${threshDispPrecip(overrides.A)}"> <span class="threshold-unit">${pUnit}</span>
+          &amp; rain &lt; <input type="number" step="1" class="threshold-input threshold-days ts-B" value="${threshDispDays(overrides.B)}"> d
+        </div>
+        <div class="trail-rule">
+          <span class="rule-label red">Red:</span>
+          3d &gt; <input type="number" step="0.1" class="threshold-input ts-H" value="${threshDispPrecip(overrides.H)}"> <span class="threshold-unit">${pUnit}</span>
+          &amp; rain &le; <input type="number" step="1" class="threshold-input threshold-days ts-G" value="${threshDispDays(overrides.G)}"> d
+        </div>
+        <div class="trail-rule">
+          <span class="rule-label red">Red:</span>
+          2d &gt; <input type="number" step="0.1" class="threshold-input ts-D" value="${threshDispPrecip(overrides.D)}"> <span class="threshold-unit">${pUnit}</span>
+          &amp; rain &le; <input type="number" step="1" class="threshold-input threshold-days ts-C" value="${threshDispDays(overrides.C)}"> d
+        </div>
+        <div class="trail-rule">
+          <span class="rule-label yellow">Yel:</span>
+          3d &le; <input type="number" step="0.1" class="threshold-input ts-F" value="${threshDispPrecip(overrides.F)}"> <span class="threshold-unit">${pUnit}</span>
+          &amp; rain &le; <input type="number" step="1" class="threshold-input threshold-days ts-E" value="${threshDispDays(overrides.E)}"> d
+        </div>
+      </div>
+    </div>
     ${renderRainSection(w)}
-    ${renderForecast(w)}
+    ${renderForecast(w, thresholds)}
     ${renderCardMeta(w)}
   `;
+
+  // Wire up gear toggle
+  const gearBtn = body.querySelector('.trail-gear');
+  const settingsPanel = body.querySelector('.trail-settings');
+  gearBtn.addEventListener('click', () => {
+    settingsPanel.classList.toggle('hidden');
+  });
+
+  // Wire up global toggle checkbox
+  const globalToggle = body.querySelector('.trail-global-toggle');
+  const fieldsWrap = body.querySelector('.trail-settings-fields');
+  globalToggle.addEventListener('change', () => {
+    const useGlobal = globalToggle.checked;
+    loc.useGlobalTrail = useGlobal;
+    fieldsWrap.classList.toggle('disabled', useGlobal);
+    if (useGlobal) {
+      loc.trailOverrides = null;
+    } else {
+      // Initialize overrides from current global defaults if not set
+      loc.trailOverrides = { ...state.trailDefaults };
+    }
+    recomputeAndRerenderTrail(loc);
+    saveActiveLocations();
+  });
+
+  // Wire up threshold inputs
+  body.querySelectorAll('.trail-settings-fields .threshold-input').forEach(input => {
+    input.addEventListener('change', () => {
+      if (loc.useGlobalTrail !== false) return;
+      const vals = readTrailInputs(body);
+      loc.trailOverrides = vals;
+      recomputeAndRerenderTrail(loc);
+      saveActiveLocations();
+    });
+  });
 }
 
 function renderCardError(loc, msg) {
@@ -1213,9 +1630,9 @@ function renderRainSection(w) {
   `;
 }
 
-function renderForecast(w) {
+function renderForecast(w, thresholds) {
   const fc = w.forecast;
-  const trailStatuses = computeForecastTrailStatuses(w);
+  const trailStatuses = computeForecastTrailStatuses(w, thresholds);
 
   const rows = fc.dates.map((d, i) => {
     const dt = new Date(d + 'T12:00:00');
@@ -1277,7 +1694,15 @@ function renderCardMeta(w) {
 
 function rerenderAllCards() {
   state.locations.forEach(loc => {
-    if (loc.weather) renderCardContent(loc);
+    if (loc.weather) {
+      // Recompute trail readiness in case thresholds changed
+      const w = loc.weather;
+      if (w.precipForReadiness) {
+        const thresholds = getThresholds(loc);
+        w.trailReadiness = computeTrailReadiness(w.totalPastPrecip, w.daysSinceRain, w.precipForReadiness, thresholds);
+      }
+      renderCardContent(loc);
+    }
   });
 }
 
